@@ -19,7 +19,7 @@ param(
 )
 
 # Single source of truth for the tool version (Semantic Versioning 2.0.0, https://semver.org/).
-$Script:QbitstaticVersion = '1.0.2'
+$Script:QbitstaticVersion = '1.0.3'
 
 $ErrorActionPreference = "Stop"
 
