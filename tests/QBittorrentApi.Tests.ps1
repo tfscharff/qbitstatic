@@ -147,6 +147,28 @@ Describe "QBittorrentApi Module" {
             }
         }
 
+        It "Connect-QBittorrent returns true when the login reply is HTTP 204 with an empty body (qBittorrent 5.x)" {
+            Mock Invoke-WebRequest -ModuleName QBittorrentApi { [pscustomobject]@{ StatusCode = 204; Content = "" } }
+            $cred = [PSCredential]::new("user1", (New-Object System.Security.SecureString))
+
+            Connect-QBittorrent -Credential $cred | Should -BeTrue
+            Should -Invoke Invoke-WebRequest -ModuleName QBittorrentApi -Times 1 -Exactly
+        }
+
+        It "Connect-QBittorrent still returns true for HTTP 200 with body 'Ok.' (older qBittorrent)" {
+            Mock Invoke-WebRequest -ModuleName QBittorrentApi { [pscustomobject]@{ StatusCode = 200; Content = "Ok." } }
+            $cred = [PSCredential]::new("user1", (New-Object System.Security.SecureString))
+
+            Connect-QBittorrent -Credential $cred | Should -BeTrue
+        }
+
+        It "Connect-QBittorrent returns false for HTTP 200 with body 'Fails.'" {
+            Mock Invoke-WebRequest -ModuleName QBittorrentApi { [pscustomobject]@{ StatusCode = 200; Content = "Fails." } }
+            $cred = [PSCredential]::new("user1", (New-Object System.Security.SecureString))
+
+            Connect-QBittorrent -Credential $cred | Should -BeFalse
+        }
+
         It "Connect-QBittorrent retries MaxRetries times on a rejected login, then returns false and clears the session" {
             Set-FakeSession
             Mock Invoke-WebRequest -ModuleName QBittorrentApi { [pscustomobject]@{ Content = "Fails." } }
