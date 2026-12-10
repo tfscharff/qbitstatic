@@ -82,7 +82,8 @@ function Connect-QBittorrent {
                 password = $Credential.GetNetworkCredential().Password
             } -SessionVariable session -UseBasicParsing -TimeoutSec 10
 
-            if ($r.Content -eq "Ok.") {
+            # qBittorrent 5.x answers 204 with an empty body; older versions answer 200 "Ok."
+            if ([int]$r.StatusCode -eq 204 -or $r.Content -eq "Ok.") {
                 return $session
             }
             throw "Authentication failed: $($r.Content)"
