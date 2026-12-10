@@ -111,17 +111,44 @@ Describe "Logging Module" {
             (Get-Item $script:RotLog).Length | Should -BeGreaterThan 1000
         }
 
-        It "Checks the size only every CheckInterval writes" {
+        It "Rotates an oversized log on the first write after start-up, however large CheckInterval is" {
+            Initialize-Logging -LogDir $script:RotDir -LogFile "rot.log" -MaxSizeMB 1 -CheckInterval 100
+
+            Write-Log "first write"
+
+            Test-Path "$script:RotLog.old" | Should -BeTrue
+            (Get-Item "$script:RotLog.old").Length | Should -Be (1MB + 10)
+            $lines = @(Get-Content $script:RotLog)
+            $lines.Count | Should -Be 1
+            $lines[0] | Should -Match "first write"
+        }
+
+        It "Does not rotate an under-limit log on the first write after start-up" {
+            [IO.File]::WriteAllBytes($script:RotLog, (New-Object byte[] 1000))
+            Initialize-Logging -LogDir $script:RotDir -LogFile "rot.log" -MaxSizeMB 1 -CheckInterval 100
+
+            Write-Log "first write"
+
+            Test-Path "$script:RotLog.old" | Should -BeFalse
+            (Get-Item $script:RotLog).Length | Should -BeGreaterThan 1000
+        }
+
+        It "Checks the size every CheckInterval writes after the first write" {
             Initialize-Logging -LogDir $script:RotDir -LogFile "rot.log" -MaxSizeMB 1 -CheckInterval 3
 
+            # First write checks (and rotates the oversized log)
             Write-Log "one"
+            Remove-Item "$script:RotLog.old" -Force
+            [IO.File]::WriteAllBytes($script:RotLog, (New-Object byte[] (1MB + 10)))
+
             Write-Log "two"
+            Write-Log "three"
             Test-Path "$script:RotLog.old" | Should -BeFalse
 
-            Write-Log "three"
+            Write-Log "four"
             Test-Path "$script:RotLog.old" | Should -BeTrue
-            Get-Content $script:RotLog -Raw | Should -Match "three"
-            Get-Content $script:RotLog -Raw | Should -Not -Match "one"
+            Get-Content $script:RotLog -Raw | Should -Match "four"
+            Get-Content $script:RotLog -Raw | Should -Not -Match "two"
         }
     }
 }
