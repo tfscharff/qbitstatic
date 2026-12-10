@@ -28,7 +28,9 @@ function Initialize-Logging {
     $script:LogFilePath = Join-Path $LogDir $LogFile
     $script:LogMaxSize = $MaxSizeMB
     $script:LogCheckInterval = $CheckInterval
-    $script:LogCheckCounter = 0
+    # Start one short of the interval so the first Write-Log checks the size;
+    # short-lived processes would otherwise never reach the Nth write.
+    $script:LogCheckCounter = [Math]::Max(0, $CheckInterval - 1)
 }
 
 function Write-Log {
