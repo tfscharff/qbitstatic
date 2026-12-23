@@ -13,6 +13,10 @@
     "maxRetries": 3,
     "retryDelaySeconds": 5
   },
+  "notifications": {
+    "enabled": true,
+    "minutesBeforeAlert": 5
+  },
   "logging": {
     "directory": "%LOCALAPPDATA%\\qbitstatic",
     "fileName": "qbitstatic.log",

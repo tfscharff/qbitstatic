@@ -50,6 +50,13 @@ function Get-QbitstaticConfig {
         LogFile = $raw.logging.fileName
         LogMaxSizeMB = $raw.logging.maxSizeMB
         LogCheckInterval = $raw.logging.checkInterval
+        # Optional section: an older config.json without it keeps working with these defaults.
+        NotifyEnabled = $true
+        NotifyAfterMinutes = 5
+    }
+    if ($raw.notifications) {
+        if ($null -ne $raw.notifications.enabled) { $script:Config.NotifyEnabled = [bool]$raw.notifications.enabled }
+        if ($null -ne $raw.notifications.minutesBeforeAlert) { $script:Config.NotifyAfterMinutes = [double]$raw.notifications.minutesBeforeAlert }
     }
 
     return $script:Config
