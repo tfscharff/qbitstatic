@@ -266,6 +266,80 @@ Port pair 80->80
         }
     }
 
+    Context "Port forwarding status lines" {
+        BeforeAll {
+            $script:Healthy = "2026-12-23T19:48:25.623Z | INFO  | PROCESS.COMM | Received PortForwarding Status 'SleepingUntilRefresh' triggered at '2026-12-23 19:48:25', Port pair 47606->47606, expiring in 00:01:00 at 2026-12-23 19:49:25 | {`"Caller`":`"ClientControllerListener.StartPortForwardingStateListenerAsync:121`"}"
+            $script:ErrorLine = "2026-12-23T13:52:37.327Z | INFO  | PROCESS.COMM | Received PortForwarding Status 'Error' triggered at '2026-12-21 22:38:51' | {`"Caller`":`"ClientControllerListener.StartPortForwardingStateListenerAsync:121`"}"
+            $script:StoppedLine = $script:ErrorLine.Replace("'Error'", "'Stopped'")
+        }
+
+        BeforeEach {
+            Initialize-PortDetector -LogPath $TestLogFile
+            Reset-PortCache
+        }
+
+        It "Returns the port from a healthy status line and reports the state" {
+            $script:Healthy | Set-Content $TestLogFile
+
+            Get-VpnPort | Should -Be 47606
+            (Get-DetectionInfo).ForwardingState | Should -Be 'SleepingUntilRefresh'
+        }
+
+        It "Returns no port when the newest status is Error, even with an older port pair above it" {
+            @($script:Healthy, $script:Healthy, $script:ErrorLine, $script:ErrorLine) | Set-Content $TestLogFile
+
+            Get-VpnPort | Should -BeNullOrEmpty
+            $info = Get-DetectionInfo
+            $info.ForwardingState | Should -Be 'Error'
+            $info.ForwardingSince | Should -Be '2026-12-21 22:38:51'
+            $info.Port | Should -BeNullOrEmpty
+        }
+
+        It "Returns no port when the newest status is Stopped" {
+            @($script:Healthy, $script:StoppedLine) | Set-Content $TestLogFile
+
+            Get-VpnPort | Should -BeNullOrEmpty
+            (Get-DetectionInfo).ForwardingState | Should -Be 'Stopped'
+        }
+
+        It "Forgets the cached port when the log turns to Error" {
+            $script:Healthy | Set-Content $TestLogFile
+            Get-VpnPort | Should -Be 47606
+
+            @($script:Healthy, $script:ErrorLine) | Set-Content $TestLogFile
+            (Get-Item $TestLogFile).LastWriteTime = (Get-Date).AddMinutes(1)
+            Get-VpnPort | Should -BeNullOrEmpty
+            Get-CachedPort | Should -BeNullOrEmpty
+        }
+
+        It "Recovers when a port pair follows an older Error" {
+            @($script:ErrorLine, $script:Healthy) | Set-Content $TestLogFile
+
+            Get-VpnPort | Should -Be 47606
+        }
+
+        It "Returns no port for a newest status without a port pair, with that state" {
+            @($script:Healthy, ($script:ErrorLine.Replace("'Error'", "'Starting'"))) | Set-Content $TestLogFile
+
+            Get-VpnPort | Should -BeNullOrEmpty
+            (Get-DetectionInfo).ForwardingState | Should -Be 'Starting'
+        }
+
+        It "Returns the port for an unknown status name that carries a port pair" {
+            $script:Healthy.Replace("'SleepingUntilRefresh'", "'SomethingNew'") | Set-Content $TestLogFile
+
+            Get-VpnPort | Should -Be 47606
+            (Get-DetectionInfo).ForwardingState | Should -Be 'SomethingNew'
+        }
+
+        It "Behaves as before when the log has no status lines at all" {
+            @("2026-01-01 old format", "Port pair 50500->50500") | Set-Content $TestLogFile
+
+            Get-VpnPort | Should -Be 50500
+            (Get-DetectionInfo).ForwardingState | Should -BeNullOrEmpty
+        }
+    }
+
     Context "Uninitialized" {
         It "Get-VpnLogFile throws before Initialize-PortDetector" {
             Remove-Module PortDetector -Force -ErrorAction SilentlyContinue

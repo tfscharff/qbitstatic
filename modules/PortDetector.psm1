@@ -107,6 +107,42 @@ function Get-VpnPort {
             continue
         }
 
+        # Proton logs "Received PortForwarding Status '<name>' triggered at '<time>'[, Port pair a->b ...]"
+        # about every ten seconds. When such lines exist, the newest one decides: an older
+        # "Port pair" line above an Error/Stopped line is stale. A log with no status lines at
+        # all (old or changed Proton format) falls through to the port-pattern search below.
+        $statusMatches = [regex]::Matches($text, "Received PortForwarding Status '(?<name>[^']+)'(?<rest>[^\r\n]*)")
+        if ($statusMatches.Count -gt 0) {
+            $lastStatus = $statusMatches[$statusMatches.Count - 1]
+            $stateName = $lastStatus.Groups['name'].Value
+            $rest = $lastStatus.Groups['rest'].Value
+            $since = $null
+            $sinceMatch = [regex]::Match($rest, "triggered at '([^']*)'")
+            if ($sinceMatch.Success) { $since = $sinceMatch.Groups[1].Value }
+
+            $statusPort = $null
+            $pairMatch = [regex]::Match($rest, $script:PortPattern)
+            $hasPair = $pairMatch.Success
+            if ($hasPair -and $stateName -notin @('Error', 'Stopped')) {
+                $p = [int]$pairMatch.Groups[1].Value
+                if ($p -ge 1024 -and $p -le 65535) { $statusPort = $p }
+            }
+
+            $script:LastDetectionInfo = @{
+                LogPath = $f.FullName; Exists = $true
+                SizeBytes = $f.Length; LastWrite = $f.LastWriteTime
+                HadPortLine = $hasPair; Port = $statusPort
+                ForwardingState = $stateName; ForwardingSince = $since
+            }
+            if ($null -ne $statusPort) {
+                $script:LastVpnPort = $statusPort
+                return $statusPort
+            }
+            # No forwarded port right now; drop the cached one so it is not served again.
+            $script:LastVpnPort = $null
+            return $null
+        }
+
         $matches = [regex]::Matches($text, $script:PortPattern)
         if ($matches.Count -gt 0) {
             $hadPortLine = $true

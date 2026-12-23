@@ -4,7 +4,8 @@ $files = @(
     'modules/Logging.psm1',
     'modules/Credentials.psm1',
     'modules/PortDetector.psm1',
-    'modules/QBittorrentApi.psm1'
+    'modules/QBittorrentApi.psm1',
+    'modules/Notifier.psm1'
 )
 
 $scriptDir = Split-Path -Parent $PSScriptRoot

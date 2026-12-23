@@ -31,7 +31,8 @@ qbitstatic/
 - **Config.psm1**: Loads `config.json`, expands environment variables, caches config
 - **Logging.psm1**: Timestamped logging with rotation (1MB default)
 - **Credentials.psm1**: P/Invoke to Windows Credential Manager (advapi32.dll)
-- **PortDetector.psm1**: Reads ProtonVPN logs, extracts port, caches results
+- **PortDetector.psm1**: Reads ProtonVPN logs, extracts port, caches results. The newest `Received PortForwarding Status '<name>'` line decides: `Error`/`Stopped`/no port pair means no port now, even with an older `Port pair` line above it; logs without status lines fall back to the port pattern. `Get-DetectionInfo` exposes `ForwardingState` and `ForwardingSince`
+- **Notifier.psm1**: `Show-DesktopNotification` (NotifyIcon balloon, works in Windows PowerShell 5.1 which the task runs under). The monitor calls it once per forwarding-down incident after `notifications.minutesBeforeAlert` (optional config, default enabled, 5)
 - **QBittorrentApi.psm1**: HTTP client with retry logic, session management
 
 ### Key Features

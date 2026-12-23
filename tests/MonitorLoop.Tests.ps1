@@ -20,6 +20,7 @@ Describe "Monitor loop (qbitstatic.ps1)" {
         Import-Module (Join-Path $modules "Credentials.psm1") -Force
         Import-Module (Join-Path $modules "PortDetector.psm1") -Force
         Import-Module (Join-Path $modules "QBittorrentApi.psm1") -Force
+        Import-Module (Join-Path $modules "Notifier.psm1") -Force
 
         $scriptPath = (Resolve-Path (Join-Path $PSScriptRoot "..\qbitstatic.ps1")).Path
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$null, [ref]$null)
@@ -57,6 +58,9 @@ Describe "Monitor loop (qbitstatic.ps1)" {
         Mock Get-DetectionInfo { $null }
         Mock Get-QBittorrentPort { 50000 }
         Mock Set-QBittorrentPort { $true }
+        Mock Show-DesktopNotification { }
+        $Config.NotifyEnabled = $true
+        $Config.NotifyAfterMinutes = 0
 
         # Poll-interval sleeps end the loop on the Nth one; other sleeps are no-ops.
         $script:PollsBeforeStop = 1
@@ -246,6 +250,68 @@ Describe "Monitor loop (qbitstatic.ps1)" {
         }
     }
 
+    Context "Start-PortMonitor, desktop notification" {
+        BeforeEach {
+            $script:PollsBeforeStop = 4
+            # Per-poll VPN port: $null means forwarding is down (Proton status Error).
+            $script:Seq = @($null, $null, 50000, $null)
+            $script:SeqCall = 0
+            Mock Get-VpnPort { $script:Seq[$script:SeqCall++] }
+            Mock Get-DetectionInfo { @{ Exists = $true; HadPortLine = $false; ForwardingState = 'Error'; ForwardingSince = '2026-12-21 22:38:51'; LogPath = "C:\fake\client-logs.txt" } }
+        }
+
+        It "Does not notify before the threshold" {
+            $Config.NotifyAfterMinutes = 5
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Show-DesktopNotification -Times 0 -Exactly
+        }
+
+        It "Notifies once when the threshold passes, with the title and text, and not again in the same incident" {
+            $script:PollsBeforeStop = 2
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Show-DesktopNotification -Times 1 -Exactly -ParameterFilter {
+                $Title -eq "qbitstatic: VPN port forwarding is down" -and
+                $Text -eq "No forwarded port since 2026-12-21 22:38:51 UTC. qBittorrent is not reachable from outside. Reconnecting Proton VPN usually clears it."
+            }
+        }
+
+        It "Notifies again after a recovery followed by a new failure" {
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Show-DesktopNotification -Times 2 -Exactly
+        }
+
+        It "Does not notify when disabled in config" {
+            $Config.NotifyEnabled = $false
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Show-DesktopNotification -Times 0 -Exactly
+        }
+
+        It "Does not notify when the log has no forwarding status (missing log or changed format)" {
+            Mock Get-DetectionInfo { @{ Exists = $true; HadPortLine = $false; LogPath = "C:\fake\client-logs.txt" } }
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Show-DesktopNotification -Times 0 -Exactly
+        }
+
+        It "Logs one WARN and keeps polling when the notifier throws" {
+            Mock Show-DesktopNotification { throw "no desktop" }
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Get-VpnPort -Times 4 -Exactly
+            Should -Invoke Write-Log -Times 2 -Exactly -ParameterFilter { $Level -eq "WARN" -and $Message -like "Could not show desktop notification*no desktop*" }
+            Should -Invoke Write-Log -Times 0 -Exactly -ParameterFilter { $Message -like "Too many consecutive errors*" }
+        }
+    }
+
     Context "Start-PortMonitor, two polls" {
         BeforeEach {
             $script:PollsBeforeStop = 2
@@ -268,6 +334,16 @@ Describe "Monitor loop (qbitstatic.ps1)" {
 
             Should -Invoke Set-QBittorrentPort -Times 1 -Exactly -ParameterFilter { $Port -eq 50000 }
             Should -Invoke Restart-QBittorrent -Times 1 -Exactly
+        }
+
+        It "Warns with the forwarding state and time when Proton's newest status is Error" {
+            Mock Get-VpnPort { $null }
+            Mock Get-DetectionInfo { @{ Exists = $true; HadPortLine = $false; ForwardingState = 'Error'; ForwardingSince = '2026-12-21 22:38:51'; LogPath = "C:\fake\client-logs.txt" } }
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Level -eq "WARN" -and $Message -eq "Proton VPN port forwarding is in state 'Error' since 2026-12-21 22:38:51 (UTC, from Proton's log); there is no forwarded port, so qBittorrent is not reachable from outside. Reconnecting the VPN usually clears it." }
+            Should -Invoke Write-Log -Times 0 -Exactly -ParameterFilter { $Message -like "*format may have changed*" }
         }
 
         It "Throttles the no-port warning to one per heartbeat interval" {

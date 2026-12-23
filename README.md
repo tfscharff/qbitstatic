@@ -45,11 +45,17 @@ Edit `config.json` to customize settings:
     "maxRetries": 3,
     "retryDelaySeconds": 5
   },
+  "notifications": {
+    "enabled": true,
+    "minutesBeforeAlert": 5
+  },
   "logging": {
     "maxSizeMB": 1
   }
 }
 ```
+
+The `notifications` section is optional (the values shown are the defaults). When Proton's log says port forwarding has had no forwarded port (state `Error`, `Stopped` and so on) for longer than `minutesBeforeAlert`, the monitor shows one Windows desktop notification, "qbitstatic: VPN port forwarding is down". It shows it once per incident: a new one only follows a recovery and a new failure. Set `enabled` to `false` to turn it off.
 
 ## Features
 
@@ -71,7 +77,8 @@ qbitstatic/
 │   ├── Logging.psm1
 │   ├── Credentials.psm1
 │   ├── PortDetector.psm1
-│   └── QBittorrentApi.psm1
+│   ├── QBittorrentApi.psm1
+│   └── Notifier.psm1
 └── tests/              # Pester tests
 ```
 
@@ -89,6 +96,8 @@ qbitstatic/
 6. Logs a heartbeat every 10 minutes while everything is in sync, and a throttled warning if no port can be detected (log file missing, or the log format no longer matches the expected pattern)
 
 The Proton VPN client logs the forwarded port as `Port pair <internal>-><external>` in `client-logs.txt`. This format has been stable across client updates, so no configuration change is needed after a Proton VPN update.
+
+Proton also logs `Received PortForwarding Status '<name>' triggered at '<time>'` about every ten seconds. When such lines exist, the newest one decides: if it is `Error` or `Stopped`, or has no `Port pair`, there is no forwarded port now, even if an older `Port pair` line is still in the file. The warning then names the state and the time Proton gave (UTC), and `-Status` shows a `Port Forwarding:` line. A log with no status lines at all is read the old way, by the port pattern alone.
 
 ### Scheduled task resilience
 
@@ -111,7 +120,7 @@ An earlier version also added a 15-minute repeating "watchdog" trigger to re-lau
 
 **`-Status` shows "VPN Port: Not detected"**
 
-This means ProtonVPN is not currently forwarding a port, so there is nothing for qbitstatic to read. The client only writes a `Port pair` line while port forwarding is active; when forwarding fails it logs `PortForwarding Status 'Error'` instead. To fix:
+This means ProtonVPN is not currently forwarding a port, so there is nothing for qbitstatic to read. The client only writes a `Port pair` line while port forwarding is active; when forwarding fails it logs `PortForwarding Status 'Error'` instead. `-Status` then shows `Port Forwarding: Error since <time> UTC`, and the log gets a warning saying so (a "log format may have changed" warning means the log has no port forwarding lines at all). To fix:
 
 - Ensure **Port forwarding** is enabled in Proton VPN settings
 - Connect to a **P2P server that supports port forwarding** (reconnect if the current session shows a port-forwarding error)

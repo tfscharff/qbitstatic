@@ -36,6 +36,7 @@ Import-Module "$ScriptDir\modules\Logging.psm1" -Force
 Import-Module "$ScriptDir\modules\Credentials.psm1" -Force
 Import-Module "$ScriptDir\modules\PortDetector.psm1" -Force
 Import-Module "$ScriptDir\modules\QBittorrentApi.psm1" -Force
+Import-Module "$ScriptDir\modules\Notifier.psm1" -Force
 
 # Load configuration
 $Config = Get-QbitstaticConfig -Path "$ScriptDir\config.json"
@@ -109,6 +110,8 @@ function Start-PortMonitor {
     $maxConsecutiveErrors = 10
     $lastHeartbeat = [DateTime]::MinValue
     $heartbeatInterval = [TimeSpan]::FromMinutes(10)
+    $noForwardingSince = $null   # when this monitor first saw "no forwarded port" in this incident
+    $incidentNotified = $false   # one desktop notification per incident
 
     while ($true) {
         try {
@@ -124,6 +127,33 @@ function Start-PortMonitor {
             $vpnPort = Get-VpnPort
             $heartbeatDue = (((Get-Date) - $lastHeartbeat) -ge $heartbeatInterval)
 
+            if ($vpnPort) {
+                # Forwarding is working (again): the next failure is a new incident.
+                $noForwardingSince = $null
+                $incidentNotified = $false
+            }
+            else {
+                # One desktop notification per incident, once forwarding has been down longer
+                # than the configured time. Only when Proton's log has a port forwarding status
+                # line (a missing log or changed format is not "forwarding is down").
+                $dn = Get-DetectionInfo
+                if ($dn -and $dn.ForwardingState) {
+                    if ($null -eq $noForwardingSince) { $noForwardingSince = Get-Date }
+                    if ($Config.NotifyEnabled -eq $true -and -not $incidentNotified -and
+                        (((Get-Date) - $noForwardingSince).TotalMinutes -ge $Config.NotifyAfterMinutes)) {
+                        $incidentNotified = $true
+                        $sinceText = if ($dn.ForwardingSince) { "$($dn.ForwardingSince) UTC" } else { "$noForwardingSince" }
+                        try {
+                            Show-DesktopNotification -Title "qbitstatic: VPN port forwarding is down" `
+                                -Text "No forwarded port since $sinceText. qBittorrent is not reachable from outside. Reconnecting Proton VPN usually clears it."
+                        }
+                        catch {
+                            Write-Log "Could not show desktop notification: $_" -Level WARN
+                        }
+                    }
+                }
+            }
+
             if (-not $vpnPort) {
                 # No port detected. Proton may not be forwarding yet, or an update changed
                 # the log format/location. Log loudly (throttled) so the cause is visible
@@ -132,6 +162,13 @@ function Start-PortMonitor {
                     $d = Get-DetectionInfo
                     if ($null -eq $d -or -not $d.Exists) {
                         Write-Log "No VPN port: log file not found (expected '$($Config.VpnLogPath)'). Proton may have moved its logs." -Level WARN
+                    }
+                    elseif ($d.ForwardingState -and $d.ForwardingState -in @('Error', 'Stopped')) {
+                        $since = if ($d.ForwardingSince) { $d.ForwardingSince } else { "an unknown time" }
+                        Write-Log "Proton VPN port forwarding is in state '$($d.ForwardingState)' since $since (UTC, from Proton's log); there is no forwarded port, so qBittorrent is not reachable from outside. Reconnecting the VPN usually clears it." -Level WARN
+                    }
+                    elseif ($d.ForwardingState -and -not $d.HadPortLine) {
+                        Write-Log "No VPN port: Proton VPN port forwarding is in state '$($d.ForwardingState)' and has no forwarded port yet." -Level WARN
                     }
                     elseif (-not $d.HadPortLine) {
                         $kb = [math]::Round($d.SizeBytes / 1KB, 1)
@@ -319,6 +356,23 @@ function Show-Status {
     }
     else {
         Write-Host "VPN Port:        Not detected" -ForegroundColor Yellow
+    }
+
+    # Port forwarding state, from Proton's own status lines
+    $fwd = Get-DetectionInfo
+    if ($fwd -and $fwd.ForwardingState) {
+        if ($vpnPort) {
+            Write-Host "Port Forwarding: Active" -ForegroundColor Green
+        }
+        elseif ($fwd.ForwardingSince) {
+            Write-Host "Port Forwarding: $($fwd.ForwardingState) since $($fwd.ForwardingSince) UTC" -ForegroundColor Red
+        }
+        else {
+            Write-Host "Port Forwarding: $($fwd.ForwardingState)" -ForegroundColor Red
+        }
+    }
+    else {
+        Write-Host "Port Forwarding: Unknown (no status lines in Proton's log)" -ForegroundColor Yellow
     }
 
     # Credentials
