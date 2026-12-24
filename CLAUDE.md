@@ -4,7 +4,7 @@ PowerShell tool that syncs ProtonVPN's port forwarding port **and network interf
 
 ## Architecture
 
-### Modular Structure (v2.0)
+### Modular Structure
 
 ```
 qbitstatic/

@@ -166,7 +166,7 @@ If it shows `Ready` (idle), start it with `Start-ScheduledTask -TaskName qbitsta
 
 **Port doesn't update after a reboot/power outage, and `-Status` shows `Scheduled Task: Ready`**
 
-`Ready` means the monitor isn't running at all — the AtLogon-triggered run died right after this boot (check `qbitstatic.log` for a `qbitstatic v2.0 starting...` line with nothing after it, and `(Get-ScheduledTask qbitstatic | Get-ScheduledTaskInfo).LastTaskResult` for `3221225786` / `0xC000013A`). This is the cold-boot timing issue described above. To recover immediately:
+`Ready` means the monitor isn't running at all — the AtLogon-triggered run died right after this boot (check `qbitstatic.log` for a `qbitstatic v<version> starting...` line with nothing after it, and `(Get-ScheduledTask qbitstatic | Get-ScheduledTaskInfo).LastTaskResult` for `3221225786` / `0xC000013A`). This is the cold-boot timing issue described above. To recover immediately:
 
 ```powershell
 Start-ScheduledTask -TaskName qbitstatic
