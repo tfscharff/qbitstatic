@@ -101,7 +101,7 @@ function Sync-QBittorrentInterface {
 }
 
 function Start-PortMonitor {
-    Write-Log "qbitstatic v2.0 starting..."
+    Write-Log "qbitstatic v$Script:QbitstaticVersion starting..."
 
     # Diagnostic: the process has been observed to die unexpectedly (Task Scheduler
     # LastTaskResult 0xC000013A / STATUS_CONTROL_C_EXIT - the exit code Windows uses

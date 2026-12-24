@@ -40,6 +40,10 @@ Describe "Monitor loop (qbitstatic.ps1)" {
         }
 
         $script:Cred = [PSCredential]::new("user", (New-Object System.Security.SecureString))
+
+        # The version the start-up line must carry: read from the script's own assignment
+        $script:ScriptVersion = ([regex]::Match((Get-Content -Path $scriptPath -Raw), "QbitstaticVersion = '([^']+)'")).Groups[1].Value
+        $script:QbitstaticVersion = $script:ScriptVersion
     }
 
     BeforeEach {
@@ -85,6 +89,14 @@ Describe "Monitor loop (qbitstatic.ps1)" {
 
             Ensure-QBittorrentSession -Credential $script:Cred | Should -BeFalse
             Should -Invoke Connect-QBittorrent -Times 1 -Exactly
+        }
+    }
+
+    Context "Start-PortMonitor start-up line" {
+        It "Logs the real version from QbitstaticVersion, not a fixed label" {
+            $script:ScriptVersion | Should -Not -BeNullOrEmpty
+            { Start-PortMonitor } | Should -Throw "StopLoop"
+            Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -eq "qbitstatic v$($script:ScriptVersion) starting..." }
         }
     }
 
