@@ -95,6 +95,21 @@ Describe "Config Module" {
             $c.LogDir | Should -Be "C:\expanded\logs"
         }
 
+        It "Defaults phone alert settings and reads them when given" {
+            $none = Join-Path $script:CfgDir "nophone.json"
+            '{ "notifications": { "enabled": false } }' | Set-Content $none
+            $set = Join-Path $script:CfgDir "phone.json"
+            '{ "notifications": { "phone": { "enabled": false, "server": "https://ntfy.example" } } }' | Set-Content $set
+
+            $c = Get-QbitstaticConfig -Path $none -Force
+            $c.PhoneEnabled | Should -BeTrue
+            $c.PhoneServer | Should -Be "https://ntfy.sh"
+
+            $c = Get-QbitstaticConfig -Path $set -Force
+            $c.PhoneEnabled | Should -BeFalse
+            $c.PhoneServer | Should -Be "https://ntfy.example"
+        }
+
         It "Throws on malformed JSON" {
             $path = Join-Path $script:CfgDir "bad.json"
             '{ "qbittorrent": { "webUrl": ' | Set-Content $path

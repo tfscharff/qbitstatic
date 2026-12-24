@@ -10,12 +10,24 @@
     Show current status (VPN port, qBittorrent port, connection state).
 .PARAMETER Version
     Print the tool version and exit.
+.PARAMETER PhoneSetup
+    Turn on phone alerts: store an ntfy topic in Credential Manager and print it once.
+.PARAMETER PhoneTopic
+    With -PhoneSetup: use this topic instead of generating a random one.
+.PARAMETER PhoneOff
+    Turn phone alerts off by removing the stored topic.
+.PARAMETER PhoneTest
+    Send a test alert to the phone.
 #>
 param(
     [switch]$Install,
     [switch]$Uninstall,
     [switch]$Status,
-    [switch]$Version
+    [switch]$Version,
+    [switch]$PhoneSetup,
+    [string]$PhoneTopic,
+    [switch]$PhoneOff,
+    [switch]$PhoneTest
 )
 
 # Single source of truth for the tool version (Semantic Versioning 2.0.0, https://semver.org/).
@@ -46,6 +58,7 @@ Initialize-Logging -LogDir $Config.LogDir -LogFile $Config.LogFile -MaxSizeMB $C
 Initialize-CredentialApi -Target $Config.CredentialTarget
 Initialize-PortDetector -LogPath $Config.VpnLogPath -Pattern $Config.PortPattern
 Initialize-QBittorrentApi -WebUrl $Config.QbtWebUrl -ExePath $Config.QbtExePath -MaxRetries $Config.MaxRetries -RetryDelaySeconds $Config.RetryDelay
+Initialize-PhoneNotification -Enabled $Config.PhoneEnabled -Server $Config.PhoneServer
 
 # === MAIN FUNCTIONS ===
 
@@ -112,6 +125,10 @@ function Start-PortMonitor {
     $heartbeatInterval = [TimeSpan]::FromMinutes(10)
     $noForwardingSince = $null   # when this monitor first saw "no forwarded port" in this incident
     $incidentNotified = $false   # one desktop notification per incident
+    $phoneAlertSent = $false     # a "down" alert reached the phone, so it is owed a "recovered"
+    $phoneAlertsOff = $false     # phone alerts were off at the threshold: nothing to retry
+    $lastPhoneAttempt = $null    # a failed "down" alert is tried again, but not sooner than
+    $phoneRetryInterval = [TimeSpan]::FromMinutes(5)
 
     while ($true) {
         try {
@@ -129,27 +146,49 @@ function Start-PortMonitor {
 
             if ($vpnPort) {
                 # Forwarding is working (again): the next failure is a new incident.
+                if ($phoneAlertSent) {
+                    $phoneAlertSent = $false
+                    Send-PhoneNotification -Title "qbitstatic" -Message "Port forwarding is working again." | Out-Null
+                }
                 $noForwardingSince = $null
                 $incidentNotified = $false
+                $phoneAlertsOff = $false
+                $lastPhoneAttempt = $null
             }
             else {
-                # One desktop notification per incident, once forwarding has been down longer
-                # than the configured time. Only when Proton's log has a port forwarding status
-                # line (a missing log or changed format is not "forwarding is down").
+                # One desktop notification and one phone alert per incident, once forwarding
+                # has been down longer than the configured time. A phone alert that fails is
+                # retried, because forwarding often fails while the network is reconnecting.
+                # Only when Proton's log has a port forwarding status line (a missing log or
+                # changed format is not "forwarding is down").
                 $dn = Get-DetectionInfo
                 if ($dn -and $dn.ForwardingState) {
                     if ($null -eq $noForwardingSince) { $noForwardingSince = Get-Date }
-                    if ($Config.NotifyEnabled -eq $true -and -not $incidentNotified -and
-                        (((Get-Date) - $noForwardingSince).TotalMinutes -ge $Config.NotifyAfterMinutes)) {
+                    $downMinutes = ((Get-Date) - $noForwardingSince).TotalMinutes
+                    if (-not $incidentNotified -and $downMinutes -ge $Config.NotifyAfterMinutes) {
                         $incidentNotified = $true
-                        $sinceText = if ($dn.ForwardingSince) { "$($dn.ForwardingSince) UTC" } else { "$noForwardingSince" }
-                        try {
-                            Show-DesktopNotification -Title "qbitstatic: VPN port forwarding is down" `
-                                -Text "No forwarded port since $sinceText. qBittorrent is not reachable from outside. Reconnecting Proton VPN usually clears it."
+                        if ($Config.NotifyEnabled -eq $true) {
+                            $sinceText = if ($dn.ForwardingSince) { "$($dn.ForwardingSince) UTC" } else { "$noForwardingSince" }
+                            try {
+                                Show-DesktopNotification -Title "qbitstatic: VPN port forwarding is down" `
+                                    -Text "No forwarded port since $sinceText. qBittorrent is not reachable from outside. Reconnecting Proton VPN usually clears it."
+                            }
+                            catch {
+                                Write-Log "Could not show desktop notification: $_" -Level WARN
+                            }
                         }
-                        catch {
-                            Write-Log "Could not show desktop notification: $_" -Level WARN
-                        }
+                    }
+                    if ($downMinutes -ge $Config.NotifyAfterMinutes -and
+                        -not $phoneAlertSent -and -not $phoneAlertsOff -and
+                        ($null -eq $lastPhoneAttempt -or ((Get-Date) - $lastPhoneAttempt) -ge $phoneRetryInterval)) {
+                        $lastPhoneAttempt = Get-Date
+                        # The phone alert leaves this PC, so it carries no address, port or name.
+                        $minutes = [int][math]::Floor($downMinutes)
+                        $unit = if ($minutes -eq 1) { "minute" } else { "minutes" }
+                        $sent = Send-PhoneNotification -Title "qbitstatic" -Priority high `
+                            -Message "Proton VPN port forwarding has been down for $minutes $unit. qBittorrent is not connectable."
+                        $phoneAlertSent = $sent -eq $true
+                        $phoneAlertsOff = $null -eq $sent
                     }
                 }
             }
@@ -341,9 +380,81 @@ function Uninstall-QbitStatic {
         Write-Host "Credentials not found (already removed)." -ForegroundColor Yellow
     }
 
+    if (Remove-PhoneTopic) {
+        Write-Host "Phone alert topic removed." -ForegroundColor Green
+    }
+
     Write-Host "`nUninstallation complete!" -ForegroundColor Green
     Write-Host "- Logs retained at: $($Config.LogDir)" -ForegroundColor Gray
     Write-Host "- Config retained at: $ScriptDir\config.json`n" -ForegroundColor Gray
+}
+
+function Enable-PhoneAlerts {
+    <#
+    .SYNOPSIS
+        Store a topic (given or random) and print it once. Returns $false if it was not stored.
+    #>
+    param([string]$Topic)
+
+    $replacing = (Get-PhoneAlertState) -eq 'On'
+    if (-not $Topic) { $Topic = New-PhoneTopic }
+
+    if ($replacing) {
+        Write-Host "A phone alert topic is already stored. Replacing it: the old one stops receiving alerts." -ForegroundColor Yellow
+    }
+    try {
+        Save-PhoneTopic -Topic $Topic
+    }
+    catch {
+        Write-Host "Could not store the topic: $_" -ForegroundColor Red
+        return $false
+    }
+
+    Write-Host "`nPhone alerts are set up. This topic is shown only now:`n" -ForegroundColor Green
+    Write-Host "    $Topic`n"
+    Write-Host "1. Install the ntfy app on your phone."
+    Write-Host "2. Subscribe to the topic above on server $($Config.PhoneServer)"
+    Write-Host "3. Run .\qbitstatic.ps1 -PhoneTest"
+    Write-Host "`nAnyone who knows the topic can read and send these alerts, so keep it to yourself." -ForegroundColor Gray
+    if ($Topic.Length -lt 32) {
+        Write-Host "This topic is short and could be guessed. -PhoneSetup without -PhoneTopic makes a random one." -ForegroundColor Yellow
+    }
+    if ($Config.PhoneEnabled -eq $false) {
+        Write-Host "Nothing will be sent while notifications.phone.enabled is false in config.json." -ForegroundColor Yellow
+    }
+    return $true
+}
+
+function Disable-PhoneAlerts {
+    if (Remove-PhoneTopic) {
+        Write-Host "Phone alerts are off. The stored topic was removed." -ForegroundColor Green
+    }
+    else {
+        Write-Host "Phone alerts were already off (no stored topic)." -ForegroundColor Yellow
+    }
+}
+
+function Test-PhoneAlerts {
+    <#
+    .SYNOPSIS
+        Send one test alert and say what happened. Returns $true if it was sent.
+    #>
+    $state = Get-PhoneAlertState
+    if ($state -eq 'Disabled') {
+        Write-Host "Not sent: notifications.phone.enabled is false in config.json." -ForegroundColor Yellow
+        return $false
+    }
+    if ($state -ne 'On') {
+        Write-Host "Not sent: phone alerts are off. Run .\qbitstatic.ps1 -PhoneSetup first." -ForegroundColor Yellow
+        return $false
+    }
+
+    if (Send-PhoneNotification -Title "qbitstatic" -Message "Test only: this is a qbitstatic phone alert test. Nothing is wrong.") {
+        Write-Host "Test alert sent. It should show on your phone." -ForegroundColor Green
+        return $true
+    }
+    Write-Host "Test alert FAILED to send. The reason is in $(Get-LogPath)" -ForegroundColor Red
+    return $false
 }
 
 function Show-Status {
@@ -432,6 +543,13 @@ function Show-Status {
         Write-Host "Scheduled Task:  Not installed" -ForegroundColor Yellow
     }
 
+    # Phone alerts (the topic is never shown)
+    switch (Get-PhoneAlertState) {
+        'On' { Write-Host "Phone Alerts:    On" -ForegroundColor Green }
+        'Disabled' { Write-Host "Phone Alerts:    Off (disabled in config.json)" -ForegroundColor Gray }
+        default { Write-Host "Phone Alerts:    Off (set up with -PhoneSetup)" -ForegroundColor Gray }
+    }
+
     # Log file
     $logPath = Get-LogPath
     if (Test-Path $logPath) {
@@ -446,7 +564,22 @@ function Show-Status {
 }
 
 # === ENTRY POINT ===
-if ($Install) {
+# A topic on its own must not fall through to starting the monitor.
+if ($PhoneTopic -and -not $PhoneSetup) {
+    Write-Host "-PhoneTopic only works together with -PhoneSetup." -ForegroundColor Red
+    exit 1
+}
+
+if ($PhoneSetup) {
+    if (-not (Enable-PhoneAlerts -Topic $PhoneTopic)) { exit 1 }
+}
+elseif ($PhoneOff) {
+    Disable-PhoneAlerts
+}
+elseif ($PhoneTest) {
+    if (-not (Test-PhoneAlerts)) { exit 1 }
+}
+elseif ($Install) {
     Install-QbitStatic
 }
 elseif ($Uninstall) {
