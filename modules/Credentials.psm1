@@ -48,13 +48,17 @@ function Save-Credential {
         Save credentials to Windows Credential Manager.
     .PARAMETER Credential
         The PSCredential to save.
+    .PARAMETER Target
+        The Credential Manager entry. Defaults to the one set by Initialize-CredentialApi.
     #>
     param(
         [Parameter(Mandatory)]
-        [PSCredential]$Credential
+        [PSCredential]$Credential,
+        [string]$Target
     )
 
     Initialize-CredentialApi
+    if (-not $Target) { $Target = $script:CredentialTarget }
 
     $pw = $Credential.GetNetworkCredential().Password
     $pwBytes = [Text.Encoding]::Unicode.GetBytes($pw)
@@ -65,7 +69,7 @@ function Save-Credential {
 
         $cred = New-Object CredManager.Api+CREDENTIAL
         $cred.Type = 1  # CRED_TYPE_GENERIC
-        $cred.TargetName = $script:CredentialTarget
+        $cred.TargetName = $Target
         $cred.UserName = $Credential.UserName
         $cred.CredentialBlob = $blob
         $cred.CredentialBlobSize = $pwBytes.Length
@@ -90,10 +94,13 @@ function Get-StoredCredential {
     .OUTPUTS
         PSCredential or $null if not found.
     #>
+    param([string]$Target)
+
     Initialize-CredentialApi
+    if (-not $Target) { $Target = $script:CredentialTarget }
 
     $ptr = [IntPtr]::Zero
-    if (-not [CredManager.Api]::CredRead($script:CredentialTarget, 1, 0, [ref]$ptr)) {
+    if (-not [CredManager.Api]::CredRead($Target, 1, 0, [ref]$ptr)) {
         return $null
     }
 
@@ -120,9 +127,12 @@ function Remove-StoredCredential {
     .SYNOPSIS
         Remove credentials from Windows Credential Manager.
     #>
-    Initialize-CredentialApi
+    param([string]$Target)
 
-    if ([CredManager.Api]::CredDelete($script:CredentialTarget, 1, 0)) {
+    Initialize-CredentialApi
+    if (-not $Target) { $Target = $script:CredentialTarget }
+
+    if ([CredManager.Api]::CredDelete($Target, 1, 0)) {
         return $true
     }
     return $false

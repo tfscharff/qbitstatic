@@ -15,7 +15,11 @@
   },
   "notifications": {
     "enabled": true,
-    "minutesBeforeAlert": 5
+    "minutesBeforeAlert": 5,
+    "phone": {
+      "enabled": true,
+      "server": "https://ntfy.sh"
+    }
   },
   "logging": {
     "directory": "%LOCALAPPDATA%\\qbitstatic",

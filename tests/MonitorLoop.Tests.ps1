@@ -59,6 +59,7 @@ Describe "Monitor loop (qbitstatic.ps1)" {
         Mock Get-QBittorrentPort { 50000 }
         Mock Set-QBittorrentPort { $true }
         Mock Show-DesktopNotification { }
+        Mock Send-PhoneNotification { $true }
         $Config.NotifyEnabled = $true
         $Config.NotifyAfterMinutes = 0
 
@@ -309,6 +310,80 @@ Describe "Monitor loop (qbitstatic.ps1)" {
             Should -Invoke Get-VpnPort -Times 4 -Exactly
             Should -Invoke Write-Log -Times 2 -Exactly -ParameterFilter { $Level -eq "WARN" -and $Message -like "Could not show desktop notification*no desktop*" }
             Should -Invoke Write-Log -Times 0 -Exactly -ParameterFilter { $Message -like "Too many consecutive errors*" }
+        }
+    }
+
+    Context "Start-PortMonitor, phone alert" {
+        BeforeEach {
+            $script:PollsBeforeStop = 4
+            $script:Seq = @($null, $null, $null, $null)
+            $script:SeqCall = 0
+            Mock Get-VpnPort { $script:Seq[$script:SeqCall++] }
+            Mock Get-DetectionInfo { @{ Exists = $true; HadPortLine = $false; ForwardingState = 'Error'; ForwardingSince = '2026-12-21 22:38:51'; LogPath = "C:\fake\client-logs.txt" } }
+        }
+
+        It "Sends one high-priority alert per incident, with no private detail" {
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Send-PhoneNotification -Times 1 -Exactly
+            Should -Invoke Send-PhoneNotification -Times 1 -Exactly -ParameterFilter {
+                $Title -eq "qbitstatic" -and $Priority -eq "high" -and
+                $Message -eq "Proton VPN port forwarding has been down for 0 minutes. qBittorrent is not connectable."
+            }
+        }
+
+        It "Sends one recovered message after a sent alert" {
+            $script:Seq = @($null, 50000, 50000, 50000)
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Send-PhoneNotification -Times 2 -Exactly
+            Should -Invoke Send-PhoneNotification -Times 1 -Exactly -ParameterFilter { $Message -eq "Port forwarding is working again." }
+        }
+
+        It "Alerts again for a second incident after a recovery" {
+            $script:Seq = @($null, 50000, $null, 50000)
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Send-PhoneNotification -Times 2 -Exactly -ParameterFilter { $Message -like "*has been down for*" }
+            Should -Invoke Send-PhoneNotification -Times 2 -Exactly -ParameterFilter { $Message -eq "Port forwarding is working again." }
+        }
+
+        It "Sends nothing for an incident that ends before the threshold" {
+            $Config.NotifyAfterMinutes = 5
+            $script:Seq = @($null, $null, 50000, 50000)
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Send-PhoneNotification -Times 0 -Exactly
+        }
+
+        It "Sends no recovered message when the alert was not sent" {
+            Mock Send-PhoneNotification { $false }
+            $script:Seq = @($null, 50000, 50000, 50000)
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Send-PhoneNotification -Times 1 -Exactly
+            Should -Invoke Send-PhoneNotification -Times 0 -Exactly -ParameterFilter { $Message -like "*working again*" }
+        }
+
+        It "Still sends the phone alert when the desktop notification throws" {
+            Mock Show-DesktopNotification { throw "no desktop" }
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Send-PhoneNotification -Times 1 -Exactly
+        }
+
+        It "Still sends the phone alert when the desktop notification is disabled" {
+            $Config.NotifyEnabled = $false
+
+            { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+            Should -Invoke Show-DesktopNotification -Times 0 -Exactly
+            Should -Invoke Send-PhoneNotification -Times 1 -Exactly
         }
     }
 

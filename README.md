@@ -28,7 +28,27 @@ Automatically sync ProtonVPN's port forwarding port **and network interface GUID
 | `.\qbitstatic.ps1` | Start monitoring manually |
 | `.\qbitstatic.ps1 -Install` | Install (prompt for credentials, create task) |
 | `.\qbitstatic.ps1 -Status` | Show current status |
-| `.\qbitstatic.ps1 -Uninstall` | Remove scheduled task and credentials |
+| `.\qbitstatic.ps1 -Uninstall` | Remove scheduled task, credentials and phone alert topic |
+| `.\qbitstatic.ps1 -PhoneSetup` | Turn on phone alerts with a new random topic |
+| `.\qbitstatic.ps1 -PhoneSetup -PhoneTopic <topic>` | Turn on phone alerts with your own topic |
+| `.\qbitstatic.ps1 -PhoneTest` | Send a test alert to the phone |
+| `.\qbitstatic.ps1 -PhoneOff` | Turn phone alerts off |
+
+## Phone alerts
+
+A desktop notification is easy to miss, so qbitstatic can also alert your phone through [ntfy](https://ntfy.sh): free, no account.
+
+1. Run `.\qbitstatic.ps1 -PhoneSetup`. It prints a random topic, once.
+2. Install the ntfy app on your phone and subscribe to that topic (on `https://ntfy.sh`, or the server set in `config.json`).
+3. Run `.\qbitstatic.ps1 -PhoneTest`.
+
+The alert goes out at the same time as the desktop notification: once per incident, after `minutesBeforeAlert` minutes. When forwarding comes back, one "Port forwarding is working again." message follows, if the first alert was sent. The messages carry no IP address, port, user name, path or computer name.
+
+The topic is the only secret: anyone who knows it can read and send your alerts. It is kept in Windows Credential Manager (entry `qbitstatic-ntfy`), never in `config.json` or the log. A topic typed after `-PhoneTopic` stays in your PowerShell command history. Running `-PhoneSetup` again replaces the topic.
+
+A monitor that was already running when you updated qbitstatic sends no phone alerts until it restarts (sign in again, or end and start the `qbitstatic` task).
+
+A failed send is logged and not retried, so an outage that also cuts the PC off from the ntfy server sends nothing to the phone.
 
 ## Configuration
 
@@ -47,7 +67,11 @@ Edit `config.json` to customize settings:
   },
   "notifications": {
     "enabled": true,
-    "minutesBeforeAlert": 5
+    "minutesBeforeAlert": 5,
+    "phone": {
+      "enabled": true,
+      "server": "https://ntfy.sh"
+    }
   },
   "logging": {
     "maxSizeMB": 1
@@ -55,11 +79,12 @@ Edit `config.json` to customize settings:
 }
 ```
 
-The `notifications` section is optional (the values shown are the defaults). When Proton's log says port forwarding has had no forwarded port (state `Error`, `Stopped` and so on) for longer than `minutesBeforeAlert`, the monitor shows one Windows desktop notification, "qbitstatic: VPN port forwarding is down". It shows it once per incident: a new one only follows a recovery and a new failure. Set `enabled` to `false` to turn it off.
+The `notifications` section is optional (the values shown are the defaults). When Proton's log says port forwarding has had no forwarded port (state `Error`, `Stopped` and so on) for longer than `minutesBeforeAlert`, the monitor shows one Windows desktop notification, "qbitstatic: VPN port forwarding is down". It shows it once per incident: a new one only follows a recovery and a new failure. Set `enabled` to `false` to turn the desktop notification off; phone alerts have their own switch, `phone.enabled`, and share `minutesBeforeAlert`. Phone alerts send nothing until a topic is stored with `-PhoneSetup`.
 
 ## Features
 
 - **Zero dependencies** - Uses only Windows built-ins
+- **Phone alerts** - Optional ntfy message when port forwarding fails
 - **Secure credentials** - Stored in Windows Credential Manager
 - **Auto-retry** - Configurable retry logic for API failures
 - **Status command** - Check current state with `-Status`

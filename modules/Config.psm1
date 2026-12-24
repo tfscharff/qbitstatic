@@ -53,10 +53,17 @@ function Get-QbitstaticConfig {
         # Optional section: an older config.json without it keeps working with these defaults.
         NotifyEnabled = $true
         NotifyAfterMinutes = 5
+        # Phone alerts also need a stored topic, so "enabled" alone sends nothing.
+        PhoneEnabled = $true
+        PhoneServer = "https://ntfy.sh"
     }
     if ($raw.notifications) {
         if ($null -ne $raw.notifications.enabled) { $script:Config.NotifyEnabled = [bool]$raw.notifications.enabled }
         if ($null -ne $raw.notifications.minutesBeforeAlert) { $script:Config.NotifyAfterMinutes = [double]$raw.notifications.minutesBeforeAlert }
+        if ($raw.notifications.phone) {
+            if ($null -ne $raw.notifications.phone.enabled) { $script:Config.PhoneEnabled = [bool]$raw.notifications.phone.enabled }
+            if ($raw.notifications.phone.server) { $script:Config.PhoneServer = [string]$raw.notifications.phone.server }
+        }
     }
 
     return $script:Config
