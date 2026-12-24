@@ -124,8 +124,11 @@ function Start-PortMonitor {
     $lastHeartbeat = [DateTime]::MinValue
     $heartbeatInterval = [TimeSpan]::FromMinutes(10)
     $noForwardingSince = $null   # when this monitor first saw "no forwarded port" in this incident
-    $incidentNotified = $false   # one desktop notification and phone alert per incident
+    $incidentNotified = $false   # one desktop notification per incident
     $phoneAlertSent = $false     # a "down" alert reached the phone, so it is owed a "recovered"
+    $phoneAlertsOff = $false     # phone alerts were off at the threshold: nothing to retry
+    $lastPhoneAttempt = $null    # a failed "down" alert is tried again, but not sooner than
+    $phoneRetryInterval = [TimeSpan]::FromMinutes(5)
 
     while ($true) {
         try {
@@ -149,12 +152,15 @@ function Start-PortMonitor {
                 }
                 $noForwardingSince = $null
                 $incidentNotified = $false
+                $phoneAlertsOff = $false
+                $lastPhoneAttempt = $null
             }
             else {
                 # One desktop notification and one phone alert per incident, once forwarding
-                # has been down longer than the configured time. Only when Proton's log has a
-                # port forwarding status line (a missing log or changed format is not
-                # "forwarding is down").
+                # has been down longer than the configured time. A phone alert that fails is
+                # retried, because forwarding often fails while the network is reconnecting.
+                # Only when Proton's log has a port forwarding status line (a missing log or
+                # changed format is not "forwarding is down").
                 $dn = Get-DetectionInfo
                 if ($dn -and $dn.ForwardingState) {
                     if ($null -eq $noForwardingSince) { $noForwardingSince = Get-Date }
@@ -171,11 +177,18 @@ function Start-PortMonitor {
                                 Write-Log "Could not show desktop notification: $_" -Level WARN
                             }
                         }
+                    }
+                    if ($downMinutes -ge $Config.NotifyAfterMinutes -and
+                        -not $phoneAlertSent -and -not $phoneAlertsOff -and
+                        ($null -eq $lastPhoneAttempt -or ((Get-Date) - $lastPhoneAttempt) -ge $phoneRetryInterval)) {
+                        $lastPhoneAttempt = Get-Date
                         # The phone alert leaves this PC, so it carries no address, port or name.
                         $minutes = [int][math]::Floor($downMinutes)
                         $unit = if ($minutes -eq 1) { "minute" } else { "minutes" }
-                        $phoneAlertSent = (Send-PhoneNotification -Title "qbitstatic" -Priority high `
-                                -Message "Proton VPN port forwarding has been down for $minutes $unit. qBittorrent is not connectable.") -eq $true
+                        $sent = Send-PhoneNotification -Title "qbitstatic" -Priority high `
+                            -Message "Proton VPN port forwarding has been down for $minutes $unit. qBittorrent is not connectable."
+                        $phoneAlertSent = $sent -eq $true
+                        $phoneAlertsOff = $null -eq $sent
                     }
                 }
             }

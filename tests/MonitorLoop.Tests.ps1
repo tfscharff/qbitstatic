@@ -369,6 +369,73 @@ Describe "Monitor loop (qbitstatic.ps1)" {
             Should -Invoke Send-PhoneNotification -Times 0 -Exactly -ParameterFilter { $Message -like "*working again*" }
         }
 
+        Context "retrying, one poll a minute" {
+            BeforeEach {
+                # A clock that moves one minute with every poll.
+                $script:Now = [DateTime]'2026-12-21T12:00:00'
+                Mock Get-Date { $script:Now }
+                Mock Start-Sleep -ParameterFilter { $Seconds -eq 30 } {
+                    $script:Now = $script:Now.AddMinutes(1)
+                    $script:PollSleeps++
+                    if ($script:PollSleeps -ge $script:PollsBeforeStop) { throw "StopLoop" }
+                }
+                $script:Seq = @($null) * 20
+                $script:Attempts = 0
+                Mock Send-PhoneNotification { $script:Attempts++; $false }
+            }
+
+            It "Does not retry a failed alert before 5 minutes have passed" {
+                $script:PollsBeforeStop = 5   # polls at minutes 0 to 4
+
+                { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+                Should -Invoke Send-PhoneNotification -Times 1 -Exactly
+            }
+
+            It "Retries after 5 minutes with the current minute count, without repeating the desktop notification" {
+                $script:PollsBeforeStop = 11   # polls at minutes 0 to 10
+
+                { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+                Should -Invoke Send-PhoneNotification -Times 3 -Exactly
+                Should -Invoke Send-PhoneNotification -Times 1 -Exactly -ParameterFilter { $Message -like "*down for 5 minutes.*" }
+                Should -Invoke Send-PhoneNotification -Times 1 -Exactly -ParameterFilter { $Message -like "*down for 10 minutes.*" }
+                Should -Invoke Show-DesktopNotification -Times 1 -Exactly
+            }
+
+            It "Stops retrying once an alert is sent, then owes the recovered message" {
+                Mock Send-PhoneNotification { $script:Attempts++; $script:Attempts -ge 2 }
+                $script:PollsBeforeStop = 17
+                $script:Seq = @($null) * 16 + @(50000)
+
+                { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+                Should -Invoke Send-PhoneNotification -Times 3 -Exactly
+                Should -Invoke Send-PhoneNotification -Times 2 -Exactly -ParameterFilter { $Message -like "*has been down for*" }
+                Should -Invoke Send-PhoneNotification -Times 1 -Exactly -ParameterFilter { $Message -eq "Port forwarding is working again." }
+            }
+
+            It "Sends nothing more when forwarding recovers before any send succeeded" {
+                $script:PollsBeforeStop = 14
+                $script:Seq = @($null) * 7 + @(50000) * 7
+
+                { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+                Should -Invoke Send-PhoneNotification -Times 2 -Exactly
+                Should -Invoke Send-PhoneNotification -Times 0 -Exactly -ParameterFilter { $Message -like "*working again*" }
+            }
+
+            It "Does not retry when phone alerts are off" {
+                Mock Send-PhoneNotification { $null }
+                $script:PollsBeforeStop = 16
+
+                { Start-PortMonitor } | Should -Throw "*StopLoop*"
+
+                Should -Invoke Send-PhoneNotification -Times 1 -Exactly
+                Should -Invoke Write-Log -Times 0 -Exactly -ParameterFilter { $Message -like "*phone*" }
+            }
+        }
+
         It "Still sends the phone alert when the desktop notification throws" {
             Mock Show-DesktopNotification { throw "no desktop" }
 

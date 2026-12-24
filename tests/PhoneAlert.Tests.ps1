@@ -67,7 +67,8 @@ Describe "Phone alerts" {
         It "Sends and logs nothing when no topic is stored" {
             Mock Get-StoredCredential -ModuleName Notifier { $null }
 
-            Send-PhoneNotification -Title "t" -Message "m" | Should -BeFalse
+            # $null, not $false: the monitor retries a failure but not "off".
+            $null -eq (Send-PhoneNotification -Title "t" -Message "m") | Should -BeTrue
 
             Should -Invoke Invoke-RestMethod -ModuleName Notifier -Times 0 -Exactly
             $script:Logged.Count | Should -Be 0
@@ -76,7 +77,7 @@ Describe "Phone alerts" {
         It "Sends nothing and reads no credential when disabled in config" {
             Initialize-PhoneNotification -Enabled $false
 
-            Send-PhoneNotification -Title "t" -Message "m" | Should -BeFalse
+            $null -eq (Send-PhoneNotification -Title "t" -Message "m") | Should -BeTrue
 
             Should -Invoke Get-StoredCredential -ModuleName Notifier -Times 0 -Exactly
             Should -Invoke Invoke-RestMethod -ModuleName Notifier -Times 0 -Exactly
@@ -87,7 +88,9 @@ Describe "Phone alerts" {
 
             { Send-PhoneNotification -Title "t" -Message "m" } | Should -Not -Throw
             $script:Logged.Clear()
-            Send-PhoneNotification -Title "t" -Message "m" | Should -BeFalse
+            $sent = Send-PhoneNotification -Title "t" -Message "m"
+            $null -eq $sent | Should -BeFalse
+            $sent | Should -BeFalse
 
             $script:Logged.Count | Should -Be 1
             $script:Logged[0] | Should -BeLike "WARN Could not send phone alert: *"

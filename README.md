@@ -48,7 +48,7 @@ The topic is the only secret: anyone who knows it can read and send your alerts.
 
 A monitor that was already running when you updated qbitstatic sends no phone alerts until it restarts (sign in again, or end and start the `qbitstatic` task).
 
-A failed send is logged and not retried, so an outage that also cuts the PC off from the ntfy server sends nothing to the phone.
+A "down" alert that fails to send (often because the VPN is still reconnecting) is tried again every 5 minutes while forwarding stays down, with one log line per attempt, until one gets through. If forwarding comes back first, nothing is sent. The "working again" message is tried once.
 
 ## Configuration
 

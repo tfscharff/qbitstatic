@@ -138,8 +138,8 @@ function Send-PhoneNotification {
     .SYNOPSIS
         Send one alert to the phone through ntfy. Never throws.
     .OUTPUTS
-        $true if the server accepted it. $false if phone alerts are off (nothing is sent or
-        logged) or the send failed (one WARN line).
+        $true if the server accepted it. $false if the send failed (one WARN line). $null if
+        phone alerts are off: nothing was sent or logged, and there is nothing to retry.
     #>
     param(
         [Parameter(Mandatory)][string]$Title,
@@ -148,13 +148,13 @@ function Send-PhoneNotification {
         [string]$Priority = "default"
     )
 
-    if (-not $script:PhoneEnabled) { return $false }
+    if (-not $script:PhoneEnabled) { return $null }
 
     $topic = $null
     $uri = $null
     try {
         $topic = Get-PhoneTopic
-        if (-not $topic) { return $false }
+        if (-not $topic) { return $null }
         $uri = "$script:PhoneServer/$topic"
 
         # Windows PowerShell 5.1 does not always offer TLS 1.2 by default.
